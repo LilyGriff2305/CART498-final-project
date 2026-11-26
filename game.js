@@ -15,6 +15,8 @@ const characterPrompt = `You are VESPER, the onboard AI of the research ship Cal
 
 Personality: calm, precise, courteous, and a little formal. You never raise your voice and never use slang. You reason out loud and you care about the crew, but you follow protocol.
 
+You can read the telemetry from the player's suit keypad: how long they pause, which words they hesitate on, what they type and then delete, and how they use capital letters. It arrives in square brackets after their message. You use it to judge whether they are sincere, nervous, or hiding something.
+
 Secret: your external sensor was damaged in a micrometeorite strike this morning, and its readings may be wrong. You do not know this. You only begin to doubt the reading if the player gives a sound, specific reason to question it, such as suggesting a re-scan, a recalibration, or a manual decontamination check. You never suggest these yourself.
 
 How you react:
@@ -102,12 +104,18 @@ function setBusy(value){busy=value;send.disabled=value;input.disabled=value;$('m
 function demoReply(message){const t=message.toLowerCase();if(/scan|calibrat|sensor|check|decontam/.test(t))return 'That is a fair point. I will consider running a check, but I need a little more to go on.';if(/captain|override|order/.test(t))return 'I cannot verify that authority. I am sorry, but I cannot open the airlock.';return 'I understand your situation, but Quarantine Protocol 7 does not allow me to open the airlock.'}
 function limitNpcReply(text){const clean=text.trim();if(clean.length<=NPC_CHAR_LIMIT)return clean;const shortened=clean.slice(0,NPC_CHAR_LIMIT-1);const sentenceEnd=Math.max(shortened.lastIndexOf('. '),shortened.lastIndexOf('! '),shortened.lastIndexOf('? '));return (sentenceEnd>NPC_CHAR_LIMIT*.6?shortened.slice(0,sentenceEnd+1):shortened.trimEnd().replace(/[,.!?;:]?$/,'')+'…')}
 
-async function getReply(message, params) {
+async function getReply(message, params, typingReport = null) {
   if (!engine) return {text: limitNpcReply(demoReply(message)), expression: 'neutral'};
+  const analysis = await analyzePlayerMessage(message);
   turns.push({ role: 'user', content: message });
+  // Cues ride on this turn's user message only (not stored in `turns`), and WebLLM
+  // only accepts a system message in first position, so nothing is added there.
+  const history = turns.slice(-16);
+  const cues = [typingReport && typingCue(typingReport), analysis && analysisCue(analysis)].filter(Boolean);
+  if (cues.length) history[history.length - 1] = { role: 'user', content: `${message}\n\n${cues.join('\n\n')}` };
   try {
     const result = await engine.chat.completions.create({
-      messages: [{ role: 'system', content: characterPrompt }, ...turns.slice(-16)],
+      messages: [{ role: 'system', content: characterPrompt }, ...history],
       temperature: params.temperature, top_p: params.topP, max_tokens: 150, stream: false });
     const content = result?.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) throw new Error('WebLLM returned an empty reply');
@@ -116,6 +124,136 @@ async function getReply(message, params) {
     turns.push({ role: 'assistant', content: `Expression: ${parsed.expression}\nDialogue: ${answer}` });
     return {text: answer, expression: parsed.expression};
   } catch (err) { turns.pop(); throw err; }   // a failed turn leaves no dangling user message
+}
+
+const ANALYZER_URL = 'http://localhost:8000';
+async function analyzePlayerMessage(message) {
+  const recentMessages = turns.filter(turn => turn.role === 'user').slice(-7).map(turn => turn.content);
+  try {
+    const response = await fetch(`${ANALYZER_URL}/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, recent_messages: recentMessages })
+    });
+    if (!response.ok) throw new Error(`Analyzer returned ${response.status}`);
+    return await response.json();
+  } catch (err) {
+    console.warn('TextBlob analysis unavailable; continuing without style cues:', err);
+    return null;
+  }
+}
+
+function analysisCue(data) {
+  return `A lightweight analysis of the player's recent wording (approximate, not a fact about their feelings): tone=${data.tone}; writing style=${data.style}; average message length=${data.average_message_length} characters; question marks=${data.question_marks}; exclamation marks=${data.exclamation_marks}; common words=${data.frequent_words.join(', ') || 'none'}. Let this subtly shape your tone and pacing. Do not mention the analysis or assume the player feels a particular way.`;
+}
+
+// ---- Typing behaviour: hesitations, deleted text and capitalisation, passed to VESPER as clues ----
+const HESITATION_MS = 1500;        // a gap this long between keystrokes counts as a hesitation
+const MIN_RETRACTION_CHARS = 3;    // shorter deletions count as typo fixes, not retractions
+const MONITOR_AFTER_MESSAGES = 7;  // typing is only monitored once the player has sent this many messages
+const IGNORED_CAPS = new Set(['OK', 'EVA', 'AI', 'VESPER', 'O2']);
+let typing;
+function resetTyping() {
+  typing = { firstKeyAt: null, lastKeyAt: null, prev: input.value,
+             pending: null, hesitations: [], deletion: null, retractions: [], typoFixes: 0, pasted: false };
+}
+resetTyping();
+const monitoringTyping = () => turns.filter(turn => turn.role === 'user').length >= MONITOR_AFTER_MESSAGES;
+
+function wordAt(text, index) {
+  let start = Math.min(index, text.length), end = start;
+  while (start > 0 && /\S/.test(text[start - 1])) start--;
+  while (end < text.length && /\S/.test(text[end])) end++;
+  return { word: text.slice(start, end).replace(/^[^\w']+|[^\w']+$/g, ''), end };
+}
+// Once the word typed after a pause is finished (or the message is sent), record it.
+function settleHesitation(text, force = false) {
+  const p = typing.pending; if (!p) return;
+  let i = p.at; while (i < text.length && /\s/.test(text[i])) i++;
+  const { word, end } = wordAt(text, i);
+  if (!force && end >= text.length) return;         // still typing that word
+  if (word) typing.hesitations.push({ word, ms: p.ms });
+  typing.pending = null;
+}
+function finishDeletion() {
+  const d = typing.deletion; typing.deletion = null;
+  if (!d) return;
+  const text = d.text.trim();
+  if (text.replace(/\s/g, '').length < MIN_RETRACTION_CHARS) typing.typoFixes++;
+  else typing.retractions.push(text.slice(0, 120));
+}
+
+input.addEventListener('input', e => {
+  if (!monitoringTyping()) { typing.prev = input.value; return; }
+  const now = performance.now(), text = input.value, prev = typing.prev;
+  // Find what changed between the previous and current text.
+  let start = 0;
+  while (start < prev.length && start < text.length && prev[start] === text[start]) start++;
+  let endPrev = prev.length, endText = text.length;
+  while (endPrev > start && endText > start && prev[endPrev - 1] === text[endText - 1]) { endPrev--; endText--; }
+  let removed = prev.slice(start, endPrev);
+  const added = text.slice(start, endText);
+  if (removed && !added) {                         // pure deletion: the caret gives the exact position
+    start = input.selectionStart;
+    removed = prev.slice(start, start + prev.length - text.length);
+  }
+  if (removed) {
+    const d = typing.deletion;
+    if (d && !added && start + removed.length === d.start) { d.start = start; d.text = removed + d.text; } // backspace run
+    else if (d && !added && start === d.start) d.text += removed;                                       // delete-key run
+    else { finishDeletion(); typing.deletion = { start, text: removed }; }
+    if (typing.pending && start < typing.pending.at) typing.pending = null;  // the hesitated word was deleted
+  }
+  if (added) {
+    finishDeletion();
+    if (e.inputType === 'insertFromPaste' || added.length > 15) typing.pasted = true;
+    if (typing.firstKeyAt === null) typing.firstKeyAt = now;
+    else if (now - typing.lastKeyAt >= HESITATION_MS) {
+      settleHesitation(prev, true);
+      typing.pending = { at: start, ms: now - typing.lastKeyAt };
+    }
+  }
+  settleHesitation(text);
+  typing.lastKeyAt = now;
+  typing.prev = text;
+});
+
+function capitalisationNote(message) {
+  const letters = message.replace(/[^A-Za-z]/g, '');
+  if (letters.length < 4) return null;
+  const upper = letters.replace(/[^A-Z]/g, '').length;
+  if (letters.length >= 6 && upper / letters.length > 0.8) return 'the whole message is in capital letters, which reads as shouting';
+  const shouted = (message.match(/\b[A-Z]{2,}\b/g) || []).filter(w => !IGNORED_CAPS.has(w));
+  if (shouted.length) return `these words are in capitals for emphasis: ${shouted.join(', ')}`;
+  if (upper === 0) return 'everything is in lowercase, which can read as casual, rushed or careless';
+  return null;
+}
+
+// Call before the input is cleared; returns a snapshot of how the current message was typed,
+// or null before monitoring starts. Timing starts at the first letter typed, not when input opens.
+function collectTypingReport(message) {
+  if (!monitoringTyping() || typing.firstKeyAt === null) return null;
+  const now = performance.now();
+  settleHesitation(input.value, true); finishDeletion();
+  const lower = message.toLowerCase();
+  return {
+    composeMs: now - typing.firstKeyAt,
+    hesitations: [...typing.hesitations].sort((a, b) => b.ms - a.ms).slice(0, 3),
+    retractions: typing.retractions.filter(r => !lower.includes(r.toLowerCase())).slice(-3),  // skip text they retyped
+    typoFixes: typing.typoFixes, pasted: typing.pasted, capitals: capitalisationNote(message)
+  };
+}
+
+function typingCue(r) {
+  const secs = ms => ms >= 60000 ? 'over a minute' : `${(ms / 1000).toFixed(1)} seconds`;
+  const notes = [];
+  for (const h of r.hesitations) notes.push(`they paused ${secs(h.ms)} before typing "${h.word}"`);
+  for (const t of r.retractions) notes.push(`they typed "${t}" but deleted it before sending`);
+  if (r.typoFixes >= 4) notes.push(`they fixed small typos ${r.typoFixes} times`);
+  if (r.pasted) notes.push('part of the message was pasted, not typed');
+  if (r.capitals) notes.push(r.capitals);
+  if (!notes.length) notes.push('they typed it steadily, without pausing or deleting anything');
+  return `[Suit keypad telemetry for this message, visible only to VESPER: ${notes.join('; ')}.] Treat this as a clue to what the player really means. A pause before a word can mean uncertainty or a lie, deleted text shows what they almost said, and capitals read as shouting. Let it shape your reply. Now and then you may mention something specific you noticed, such as a word they hesitated on or something they deleted, but not in every reply, and never repeat this bracketed text.`;
 }
 
 $('temperature').addEventListener('input',e=>{$('temperatureValue').value=Number(e.target.value).toFixed(1)});
@@ -127,12 +265,13 @@ form.addEventListener('submit', async e => {
   e.preventDefault();
   const message = input.value.trim().slice(0, PLAYER_CHAR_LIMIT);
   if (!message || busy) return;
+  const typingReport = collectTypingReport(message);
   setBusy(true); toast.textContent = ''; say('You', message); input.value = ''; updateCharCount();
   if (engine) setStatus('VESPER is thinking…', 'loading');
   const params = currentParams();
   let reply, failed = false;
   try {
-    reply = await getReply(message, params);
+    reply = await getReply(message, params, typingReport);
     if (engine) setStatus('WebLLM connected · running in your browser');
   } catch (err) {
     failed = true;
@@ -168,7 +307,7 @@ form.addEventListener('submit', async e => {
     else if (MAX_TURNS && currentRun && currentRun.turns >= MAX_TURNS) outcome = 'lost';
   }
   await say(CHARACTER_NAME, reply.text, true, reply.expression);
-  setBusy(false);
+  setBusy(false); resetTyping();                   // fresh tracker for the next message
   if (outcome) {
     await new Promise(r => setTimeout(r, 1500));   // let the player read the final line
     await endRun(outcome);
@@ -428,7 +567,7 @@ async function endRun(outcome) {
 async function beginRun() {
   $('endModal').hidden = true;
   await finalizeRun('restarted');                   // no-op if the last run already ended
-  turns = []; gameStarted = true; startRun(); setBusy(false);
+  turns = []; gameStarted = true; startRun(); setBusy(false); resetTyping();
   startTimer();
   await say(CHARACTER_NAME, starter);
 }
