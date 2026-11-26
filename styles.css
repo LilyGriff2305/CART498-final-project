@@ -977,17 +977,145 @@
     }
   }
 
-/* Explosion ending: fades over the whole game, below the game-over box (z-index 50) */
+/* Explosion ending: a white flash fades to the explosion image, which shakes less and less over
+   5 seconds. Sits below the game-over box (z-index 50). Timing is in explosionEnding() in game.js. */
 .explosion-scene {
   position:fixed;
   inset:0;
   z-index:45;
-  background:#000 url("img-assets/Explosive%20Orbit_%20Earth%20and%20Debris.png") center / cover no-repeat;
-  opacity:0;
-  pointer-events:none;
-  transition:opacity 2s ease-in
+  overflow:hidden;
+  background:#000;
+  visibility:hidden;
+  pointer-events:none
 }
 .explosion-scene.show {
-  opacity:1;
+  visibility:visible;
   pointer-events:auto
+}
+.explosion-image {
+  position:absolute;
+  inset:-40px 0;                 /* taller than the screen so the edges never show while shaking */
+  background:url("img-assets/Explosive%20Orbit_%20Earth%20and%20Debris.png") center / cover no-repeat
+}
+.explosion-flash {
+  position:absolute;
+  inset:0;
+  background:#fff;
+  opacity:0
+}
+.explosion-scene.show .explosion-image {
+  animation:explosion-shake 5s linear forwards
+}
+.explosion-scene.show .explosion-flash {
+  animation:explosion-flash 1.6s ease-out forwards
+}
+@keyframes explosion-flash {
+  0%, 12% { opacity:1 }
+  100% { opacity:0 }
+}
+@keyframes explosion-shake {
+  0% { transform:translateY(0px) }
+  1% { transform:translateY(-31px) }
+  2% { transform:translateY(31px) }
+  3% { transform:translateY(-30px) }
+  4% { transform:translateY(30px) }
+  5% { transform:translateY(-29px) }
+  6% { transform:translateY(29px) }
+  7% { transform:translateY(-28px) }
+  8% { transform:translateY(28px) }
+  9% { transform:translateY(-28px) }
+  10% { transform:translateY(27px) }
+  11% { transform:translateY(-27px) }
+  12% { transform:translateY(26px) }
+  13% { transform:translateY(-26px) }
+  14% { transform:translateY(25px) }
+  15% { transform:translateY(-25px) }
+  16% { transform:translateY(24px) }
+  17% { transform:translateY(-24px) }
+  18% { transform:translateY(23px) }
+  19% { transform:translateY(-23px) }
+  20% { transform:translateY(22px) }
+  21% { transform:translateY(-22px) }
+  22% { transform:translateY(22px) }
+  23% { transform:translateY(-21px) }
+  24% { transform:translateY(21px) }
+  25% { transform:translateY(-20px) }
+  26% { transform:translateY(20px) }
+  27% { transform:translateY(-19px) }
+  28% { transform:translateY(19px) }
+  29% { transform:translateY(-18px) }
+  30% { transform:translateY(18px) }
+  31% { transform:translateY(-18px) }
+  32% { transform:translateY(17px) }
+  33% { transform:translateY(-17px) }
+  34% { transform:translateY(16px) }
+  35% { transform:translateY(-16px) }
+  36% { transform:translateY(16px) }
+  37% { transform:translateY(-15px) }
+  38% { transform:translateY(15px) }
+  39% { transform:translateY(-15px) }
+  40% { transform:translateY(14px) }
+  41% { transform:translateY(-14px) }
+  42% { transform:translateY(13px) }
+  43% { transform:translateY(-13px) }
+  44% { transform:translateY(13px) }
+  45% { transform:translateY(-12px) }
+  46% { transform:translateY(12px) }
+  47% { transform:translateY(-12px) }
+  48% { transform:translateY(11px) }
+  49% { transform:translateY(-11px) }
+  50% { transform:translateY(11px) }
+  51% { transform:translateY(-10px) }
+  52% { transform:translateY(10px) }
+  53% { transform:translateY(-10px) }
+  54% { transform:translateY(9px) }
+  55% { transform:translateY(-9px) }
+  56% { transform:translateY(9px) }
+  57% { transform:translateY(-8px) }
+  58% { transform:translateY(8px) }
+  59% { transform:translateY(-8px) }
+  60% { transform:translateY(7px) }
+  61% { transform:translateY(-7px) }
+  62% { transform:translateY(7px) }
+  63% { transform:translateY(-7px) }
+  64% { transform:translateY(6px) }
+  65% { transform:translateY(-6px) }
+  66% { transform:translateY(6px) }
+  67% { transform:translateY(-5px) }
+  68% { transform:translateY(5px) }
+  69% { transform:translateY(-5px) }
+  70% { transform:translateY(5px) }
+  71% { transform:translateY(-4px) }
+  72% { transform:translateY(4px) }
+  73% { transform:translateY(-4px) }
+  74% { transform:translateY(4px) }
+  75% { transform:translateY(-3px) }
+  76% { transform:translateY(3px) }
+  77% { transform:translateY(-3px) }
+  78% { transform:translateY(3px) }
+  79% { transform:translateY(-3px) }
+  80% { transform:translateY(2px) }
+  81% { transform:translateY(-2px) }
+  82% { transform:translateY(2px) }
+  83% { transform:translateY(-2px) }
+  84% { transform:translateY(2px) }
+  85% { transform:translateY(-2px) }
+  86% { transform:translateY(1px) }
+  87% { transform:translateY(-1px) }
+  88% { transform:translateY(1px) }
+  89% { transform:translateY(-1px) }
+  90% { transform:translateY(1px) }
+  91% { transform:translateY(-1px) }
+  92% { transform:translateY(1px) }
+  93% { transform:translateY(0px) }
+  94% { transform:translateY(0px) }
+  95% { transform:translateY(0px) }
+  96% { transform:translateY(0px) }
+  97% { transform:translateY(0px) }
+  98% { transform:translateY(0px) }
+  99% { transform:translateY(0px) }
+  100% { transform:translateY(0px) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .explosion-scene.show .explosion-image { animation:none }
 }

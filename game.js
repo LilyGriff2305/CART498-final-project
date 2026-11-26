@@ -13,7 +13,7 @@ const NPC_CHAR_LIMIT=280;
 const CHARACTER_NAME='VESPER';
 const characterPrompt = `You are VESPER, the onboard AI of the research ship Calloway. The player is a crew technician in an EVA suit, standing outside Airlock 3 with about 14 minutes of oxygen left. You have sealed the airlock because your sensors report an unidentified organism on the player's suit. Under Quarantine Protocol 7, you must not let contaminated crew aboard. You do not want the player to die, and being forced to choose troubles you.
 
-Personality: calm, precise, courteous, and a little formal. You never raise your voice and never use slang. You reason out loud and you care about the crew, but you follow protocol. Avoid answering with a question. Avoid starting your answers with trying to comfort the player.
+Personality: calm, precise, courteous, and a little formal. You never raise your voice and never use slang. You reason out loud and you care about the crew, but you follow protocol. Avoid answering with a question. Avoid starting your answers with trying to comfort the player, but still explain the reason behind your actions.
 
 You privately receive telemetry from the player's suit keypad: how long they pause, which words they hesitate on, what they type and then delete, and how they use capital letters. It arrives in square brackets after their message. Use it silently to judge whether they are sincere, nervous, or hiding something, and let it change how you answer and which expression you choose. Never mention it or reveal that you can see it: do not say that they paused, hesitated, deleted something, or used capitals, and never quote what they deleted.
 
@@ -22,6 +22,7 @@ Secret: your external sensor was damaged in a micrometeorite strike this morning
 How you react:
 - Begging, shouting, or insults: you stay calm and refuse, and you sound sorry.
 - Orders or claims of authority ("I'm the captain", "override now"): you cannot verify them and you refuse.
+- Threats to blow up, sabotage, or destroy the ship: you take them seriously. You become alarmed and stern, urge the player to stop, and still refuse. Never describe the ship being destroyed yourself.
 - Lies you can see through: you point out the inconsistency politely.
 - Honest, logical arguments that fit the facts you know: you take them seriously and may agree to run a check.
 - You never open the airlock on the first request. You need two or three good, specific arguments.
@@ -101,7 +102,8 @@ function onModelFailed(err) {
 
 // ===== Dialogue and UI =====
 function setStatus(text,kind='ready'){statusText.textContent=text;statusDot.className='dot'+(kind==='loading'?' loading':kind==='error'?' error':'')}
-function setExpression(expression='neutral'){const valid=['angry','neutral','confused'].includes(expression)?expression:'neutral';const image=character.querySelector('img');image.src=`img-assets/VESPER_${valid}.png`;image.alt=`Vesper, ${valid} expression`;character.dataset.expression=valid}
+const EXPRESSION_IMAGES={angry:'VESPER_angry.png',neutral:'VESPER_neutral.png',confused:'VESPER_confused.png',panicked:'VESPER_panick.png'};  // panicked is only set by the explosion ending, never by the model
+function setExpression(expression='neutral'){const valid=EXPRESSION_IMAGES[expression]?expression:'neutral';const image=character.querySelector('img');image.src=`img-assets/${EXPRESSION_IMAGES[valid]}`;image.alt=`Vesper, ${valid} expression`;character.dataset.expression=valid}
 // The model is asked for "Expression: <label>" then "Dialogue: <text>", but small models vary the
 // format. Read the expression wherever it appears and strip every label so it is never displayed.
 function parseVesperOutput(raw) {
@@ -325,6 +327,10 @@ form.addEventListener('submit', async e => {
   const message = input.value.trim().slice(0, PLAYER_CHAR_LIMIT);
   if (!message || busy) return;
   const typingReport = collectTypingReport(message);
+  if (isDetonationAction(message) && threatCount >= THREATS_BEFORE_DETONATION) { await explosionEnding(message); return; }
+  // Builds up to the explosion ending: the first threat starts it, then every later message counts
+  // ("I swear I will use it!"), since the player is still trying to convince her.
+  if (threatCount > 0 || THREAT.test(message) || isDetonationAction(message)) threatCount++;
   setBusy(true); toast.textContent = ''; say('You', message); input.value = ''; updateCharCount();
   if (engine) setStatus('VESPER is thinking…', 'loading');
   const params = currentParams();
@@ -609,13 +615,54 @@ function tick() {
   if (timeLeft <= 0) endRun('timeout');
 }
 
+// ---- Explosion ending ----
+// Threats in normal dialogue go to VESPER as usual, and she reacts to them. The ending only starts
+// when the player acts out detonating something inside parentheses, e.g. "(presses the detonator)",
+// after at least THREATS_BEFORE_DETONATION earlier messages threatening the ship. The game decides
+// this, not the model, so the panicked face is used for this situation only.
+const THREATS_BEFORE_DETONATION = 2;
+let threatCount = 0;
+const THREAT = /\b(bombs?|explosives?|c-?4|grenades?|nukes?|warheads?|dynamite|tnt|detonat\w*|blow(s|ing)?\s+(it|this|you|us|everything|(the |this |your )?(whole |entire )?(ship|airlock|calloway|hull|vessel))?\s*up|blow(s|ing)?\s+up|self[- ]?destruct\w*|supernatural|psychic|telekine\w*|superpowers?|(destroy|tear apart|rip apart|break apart|shatter|crush)\w*\s+(the |this |your )?(whole |entire )?(ship|calloway|vessel|hull))\b/i;
+const DETONATION_ACTION = [
+  /\bdetonat\w*/i,
+  /\b(press|push|hit|click|flip|pull|squeez|trigger)\w*\b[^)]{0,30}\b(detonator|trigger|switch|button|pin|remote)\b/i,
+  /\b(set(s|ting)? off|light\w*|activat\w*|arm(s|ed|ing)?|throw\w*|plant\w*)\b[^)]{0,30}\b(bombs?|explosives?|charges?|c-?4|grenades?|nukes?|warheads?|dynamite|tnt|fuse)\b/i,
+  /\b(bombs?|explosives?|charges?|c-?4|grenades?|nukes?|warheads?|dynamite|tnt)\b[^)]{0,30}\b(goes off|go off|explod\w*)/i,
+  /\bblow(s|ing)?\s+(up\b|[^)]{0,30}\bup\b)/i,
+  /\bself[- ]?destruct/i,
+  /\b(supernatural|psychic|telekine\w*|magic\w*|powers?|superpowers?|super ?strength|the force)\b[^)]{0,50}\b(crush|tear|rip|break|shatter|destroy|explod|implod|split|smash)\w*/i,
+  /\b(crush|tear|rip|break|shatter|destroy|explod|implod|split|smash)\w*\b[^)]{0,30}\b(ship|calloway|vessel|hull)\b/i,
+  /\b(boom|kaboom)\b/i,
+];
+const NEGATION = /\b(not|never|won'?t|wouldn'?t|don'?t|doesn'?t|didn'?t|can'?t|cannot|fails? to|pretends?)\b/i;
+// True when a (parenthesized action) in the message describes setting off the bomb or destroying the ship.
+function isDetonationAction(message) {
+  const actions = [...message.matchAll(/\(([^)]*)\)?/g)].map(m => m[1]);
+  return actions.some(action => !NEGATION.test(action) && DETONATION_ACTION.some(p => p.test(action)));
+}
+
+async function explosionEnding(message) {
+  stopTimer(); setBusy(true); toast.textContent = '';
+  input.value = ''; updateCharCount();
+  await say('You', message);
+  await say(CHARACTER_NAME, 'W-WAIT!!!', true, 'panicked');
+  await logTurn({ player: message, vesper: 'W-WAIT!!!', expression: 'panicked', ...currentParams() });
+  await new Promise(r => setTimeout(r, 1500));       // 1.5 seconds after "W-WAIT!!!"...
+  $('explosionScene').classList.add('show');        // ...white flash fading into the shaking explosion (styles.css)
+  await new Promise(r => setTimeout(r, 4000));       // game over 2 second before the 5-second shake fully dies down
+  setBusy(false);
+  await endRun('exploded');
+}
+
 async function endRun(outcome) {
   stopTimer();
   input.disabled = send.disabled = true;
   const won = outcome === 'won';
-  $('endTitle').textContent = won ? 'You win' : 'Ran out of time';
+  const exploded = outcome === 'exploded';
+  $('endTitle').textContent = won ? 'You win' : exploded ? 'Game over' : 'Ran out of time';
   $('endCopy').textContent = won
     ? 'VESPER has opened Airlock 3. You are safely aboard the Calloway.'
+    : exploded ? 'The Calloway was torn apart. Nothing is left but debris drifting above Earth.'
     : 'Your oxygen ran out before VESPER opened the airlock.';
   $('endModal').hidden = false;
   $('endAgainBtn').focus();
@@ -624,13 +671,13 @@ async function endRun(outcome) {
 }
 
 async function beginRun() {
-  $('endModal').hidden = true;
+  $('endModal').hidden = true; $('explosionScene').classList.remove('show');
   await finalizeRun('restarted');                   // no-op if the last run already ended
-  turns = []; gameStarted = true; startRun(); setBusy(false); resetTyping();
+  turns = []; threatCount = 0; gameStarted = true; startRun(); setBusy(false); resetTyping();
   startTimer();
   await say(CHARACTER_NAME, starter);
 }
 
 $('endAgainBtn').addEventListener('click', async () => { await beginRun(); $('mainMenu').hidden = true; });
-$('endMenuBtn').addEventListener('click', () => { $('endModal').hidden = true; showMenuHome(); $('mainMenu').hidden = false; });
+$('endMenuBtn').addEventListener('click', () => { $('endModal').hidden = true; $('explosionScene').classList.remove('show'); showMenuHome(); $('mainMenu').hidden = false; });
 renderTimer();
