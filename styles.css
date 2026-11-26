@@ -976,3 +976,18 @@
       font-size:9px
     }
   }
+
+/* Explosion ending: fades over the whole game, below the game-over box (z-index 50) */
+.explosion-scene {
+  position:fixed;
+  inset:0;
+  z-index:45;
+  background:#000 url("img-assets/Explosive%20Orbit_%20Earth%20and%20Debris.png") center / cover no-repeat;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity 2s ease-in
+}
+.explosion-scene.show {
+  opacity:1;
+  pointer-events:auto
+}
