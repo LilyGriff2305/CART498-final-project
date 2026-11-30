@@ -47,7 +47,7 @@ VESPER: I understand, and I am sorry. I cannot admit a possible contaminant to a
 const starter = 'Airlock 3 is sealed. Your suit shows fourteen minutes of oxygen. I am sorry, but I cannot let you in.';
 
 // ===== Model loading =====
-const MODEL_ID = 'Llama-3.2-3B-Instruct-q4f16_1-MLC';
+const MODEL_ID = 'SmolLM2-1.7B-Instruct-q4f32_1-MLC';
 const MODEL_ID_FALLBACK = 'Llama-3.2-3B-Instruct-q4f32_1-MLC'; // for GPUs without shader-f16
 let preloadPromise = null;
 let gameStarted = false;
