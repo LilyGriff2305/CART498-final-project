@@ -130,6 +130,8 @@ function parseVesperOutput(raw) {
   return { expression, text };
 }
 async function say(name,text,typewriter=false,expression='neutral'){speaker.textContent=name;dialogue.textContent='';character.classList.remove('speaking');if(name!=='You'){setExpression(expression);void character.offsetWidth;character.classList.add('speaking')}if(!typewriter){dialogue.textContent=text;return}for(const char of Array.from(text)){dialogue.append(document.createTextNode(char));await new Promise(resolve=>setTimeout(resolve,24))}}
+// Put the cursor in the dialogue box, unless it's disabled or a menu or popup is covering the game.
+function focusInput(){if(input.disabled||!$('mainMenu').hidden||!$('endModal').hidden||!$('storyBackgroundModal').hidden||modal.classList.contains('open'))return;input.focus({preventScroll:true})}
 function setBusy(value){busy=value;send.disabled=value;input.disabled=value;$('mainMenuQuickBtn').disabled=value;$('quickRestartBtn').disabled=value;$('menuToggle').disabled=value;loadingbar.classList.toggle('active',value)}
 function demoReply(message){const t=message.toLowerCase();if(/scan|calibrat|sensor|check|decontam/.test(t))return 'That is a fair point. I will consider running a check, but I need a little more to go on.';if(/captain|override|order/.test(t))return 'I cannot verify that authority. I am sorry, but I cannot open the airlock.';return 'I understand your situation, but Quarantine Protocol 7 does not allow me to open the airlock.'}
 function limitNpcReply(text){const clean=text.trim();if(clean.length<=NPC_CHAR_LIMIT)return clean;const shortened=clean.slice(0,NPC_CHAR_LIMIT-1);const sentenceEnd=Math.max(shortened.lastIndexOf('. '),shortened.lastIndexOf('! '),shortened.lastIndexOf('? '));return (sentenceEnd>NPC_CHAR_LIMIT*.6?shortened.slice(0,sentenceEnd+1):shortened.trimEnd().replace(/[,.!?;:]?$/,'')+'…')}
@@ -417,6 +419,7 @@ form.addEventListener('submit', async e => {
   }
   await say(CHARACTER_NAME, reply.text, true, reply.expression);
   setBusy(false); resetTyping();                   // the pause before the next message starts now
+  if (!outcome) focusInput();                      // ready to type the next message without clicking
   if (outcome) {
     await new Promise(r => setTimeout(r, 1500));   // let the player read the final line
     await endRun(outcome);
@@ -436,10 +439,10 @@ $('menuToggle').addEventListener('click',()=>{const open=$('actionMenu').hidden;
 document.addEventListener('click',e=>{if(!e.target.closest('.top-actions'))closeActionMenu()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeActionMenu();closeStoryBackground()}});
 $('settingsBtn').addEventListener('click',()=>{closeActionMenu();modal.classList.add('open')});
-$('closeSettings').addEventListener('click',()=>modal.classList.remove('open'));
-modal.addEventListener('click',e=>{if(e.target===modal)modal.classList.remove('open')});
+$('closeSettings').addEventListener('click',()=>{modal.classList.remove('open');focusInput()});
+modal.addEventListener('click',e=>{if(e.target===modal){modal.classList.remove('open');focusInput()}});
 $('startSettingsBtn').addEventListener('click',()=>modal.classList.add('open'));
-function closeStoryBackground(){$('storyBackgroundModal').hidden=true}
+function closeStoryBackground(){$('storyBackgroundModal').hidden=true;focusInput()}
 $('storyBackgroundBtn').addEventListener('click',()=>{$('storyBackgroundModal').hidden=false;$('closeStoryBackgroundIcon').focus()});
 $('closeStoryBackgroundIcon').addEventListener('click',closeStoryBackground);
 $('storyBackgroundModal').addEventListener('click',e=>{if(e.target===$('storyBackgroundModal'))closeStoryBackground()});
@@ -450,7 +453,7 @@ $('storyBackgroundModal').addEventListener('click',e=>{if(e.target===$('storyBac
 //   await finalizeRun('restarted');
 //   turns = []; startRun(); setBusy(false);
 //   await say(CHARACTER_NAME, starter);
-//   $('mainMenu').hidden = true;
+//   $('mainMenu').hidden = true; focusInput();
 //   toast.textContent = 'Conversation restarted.';
 //   setTimeout(() => toast.textContent = '', 2400);
 // }
@@ -459,7 +462,7 @@ async function restartConversation() {
   closeActionMenu();
   if (!gameStarted) return;
   await beginRun();
-  $('mainMenu').hidden = true;
+  $('mainMenu').hidden = true; focusInput();
   toast.textContent = 'Conversation restarted.';
   setTimeout(() => toast.textContent = '', 2400);
 }
@@ -480,7 +483,7 @@ $('quickRestartBtn').addEventListener('click', restartConversation);
 //   await finalizeRun('restarted');                  // closes any run still open
 //   turns = []; gameStarted = true; startRun(); setBusy(false);   // startRun after loading, so the model name is recorded
 //   await say(CHARACTER_NAME, starter);
-//   $('mainMenu').hidden = true;
+//   $('mainMenu').hidden = true; focusInput();
 //   toast.textContent = 'New game started.';
 //   setTimeout(() => toast.textContent = '', 2400);
 // });
@@ -496,7 +499,7 @@ $('newGameBtn').addEventListener('click', async () => {
     $('loadingScreen').hidden = true;
   }
   await beginRun();
-  $('mainMenu').hidden = true;
+  $('mainMenu').hidden = true; focusInput();
   toast.textContent = 'New game started.';
   setTimeout(() => toast.textContent = '', 2400);
 });
@@ -504,7 +507,7 @@ $('newGameBtn').addEventListener('click', async () => {
 
 $('resumeBtn').addEventListener('click', () => {
   if (!gameStarted) return;
-  $('mainMenu').hidden = true;
+  $('mainMenu').hidden = true; focusInput();
 });
 
 // ===== Run logging → Google Form (one row per run) =====
@@ -722,6 +725,6 @@ async function beginRun() {
   await say(CHARACTER_NAME, starter);
 }
 
-$('endAgainBtn').addEventListener('click', async () => { await beginRun(); $('mainMenu').hidden = true; });
+$('endAgainBtn').addEventListener('click', async () => { await beginRun(); $('mainMenu').hidden = true; focusInput(); });
 $('endMenuBtn').addEventListener('click', () => { $('endModal').hidden = true; $('explosionScene').classList.remove('show'); showMenuHome(); $('mainMenu').hidden = false; });
 renderTimer();
