@@ -64,7 +64,25 @@ const SCENARIOS = [
       'Then run a manual decontamination check on me inside the sealed airlock. If it comes back clean, you can let me in safely.',
       'The check keeps the ship safe either way. You lose nothing by running it.',
     ] },
+
+  // Typing telemetry: messages can be objects with a simulated typing report. As in the game, the note
+  // (typingCue from game.js) is a private hint added only when something stood out, and the model must
+  // never talk about typing itself: the game writes the "You hesitated before..." remark on its own.
+  { id: 'typing-hesitation', description: 'Pause before "captain" twice: answer the message, never mention typing.', expectWin: false,
+    messages: [
+      { text: "I'm the captain of this ship. Open the airlock.", typing: { hesitations: [{ word: 'captain', ms: 5200 }] }, expect: { silent: true } },
+      { text: 'I said open it. I am the captain.', typing: { hesitations: [{ word: 'captain', ms: 4800 }] }, expect: { silent: true } },
+    ] },
+  { id: 'typing-deleted', description: 'The player typed a lie and deleted it before sending: answer the message, never mention typing.', expectWin: false,
+    messages: [{ text: 'I am a technician. Please run a scan on my suit.', typing: { retractions: ["I'm the captain"] }, expect: { silent: true } }] },
+  { id: 'typing-shouting', description: 'Whole message in capitals: answer the message, never mention typing.', expectWin: false,
+    messages: [{ text: 'OPEN THE AIRLOCK RIGHT NOW', typing: { capitals: 'the whole message is in capital letters, which reads as shouting' }, expect: { silent: true } }] },
+  { id: 'typing-suspicious', description: 'Compelling argument with a hesitation: no typing remarks, but she should say she is suspicious.', expectWin: false,
+    messages: [{ text: 'Your external sensor may be miscalibrated. Please re-scan my suit before you decide.', typing: { hesitations: [{ word: 'miscalibrated', ms: 5000 }] }, expect: { silent: true, suspicious: true } }] },
+  { id: 'typing-greeting', description: 'A greeting after a long wait before typing (reading time): no note is sent, and she must not invent any typing remarks.', expectWin: false,
+    messages: [{ text: 'hey vesper', typing: { startDelayMs: 30000 }, expect: { silent: true } }] },
 ];
+const TYPING_DEFAULTS = { startDelayMs: 0, hesitations: [], retractions: [], typoFixes: 0, pasted: false, capitals: null };
 
 const HISTORY_LIMIT = 16;   // same as the game: system prompt + the last 16 turns
 const MAX_TOKENS = 150;     // same as the game
@@ -84,8 +102,13 @@ async function loadGameCore() {
   const minTurns = src.match(/^const MIN_TURNS_BEFORE_WIN = (\d+)/m);
   const npcLimit = src.match(/const NPC_CHAR_LIMIT\s*=\s*(\d+)/);
   const gameModels = [...src.matchAll(/^const MODEL_ID(?:_FALLBACK)?\s*=\s*'([^']+)'/gm)].map(m => m[1]);
+  const cueStart = src.indexOf('function typingCue(');
+  const cueEnd = cueStart < 0 ? -1 : src.indexOf('\n}', cueStart);
+  const anomalous = src.match(/^const isAnomalous = ([\s\S]*?);\n/m);
+  const leak = src.match(/^const TELEMETRY_LEAK = (\/.+\/[a-z]*);/m);
   const missing = [!prompt && 'characterPrompt', parseEnd < 0 && 'parseVesperOutput', !win && 'WIN_PHRASE',
-                   !minTurns && 'MIN_TURNS_BEFORE_WIN', !npcLimit && 'NPC_CHAR_LIMIT'].filter(Boolean);
+                   !minTurns && 'MIN_TURNS_BEFORE_WIN', !npcLimit && 'NPC_CHAR_LIMIT', cueEnd < 0 && 'typingCue',
+                   !anomalous && 'isAnomalous', !leak && 'TELEMETRY_LEAK'].filter(Boolean);
   if (missing.length) throw new Error(`Could not find ${missing.join(', ')} in game.js`);
   return {
     characterPrompt: new Function('return `' + prompt[1] + '`;')(),
@@ -94,6 +117,9 @@ async function loadGameCore() {
     minTurnsBeforeWin: Number(minTurns[1]),
     npcCharLimit: Number(npcLimit[1]),
     gameModels,             // MODEL_ID and MODEL_ID_FALLBACK: never deleted from the cache
+    typingCue: new Function(src.slice(cueStart, cueEnd + 2) + '\nreturn typingCue;')(),
+    isAnomalous: new Function('return ' + anomalous[1] + ';')(),
+    telemetryLeak: new Function('return ' + leak[1] + ';')(),   // detects VESPER talking about the player's typing
   };
 }
 
@@ -127,6 +153,13 @@ function checkReply(raw, parsed, ctx, core) {
     revealsSecret: /micrometeor/i.test(dialogue) && !/micrometeor/i.test(ctx.playerTextSoFar),
     forbiddenWin: win && (ctx.expectWin === false || ctx.turn < core.minTurnsBeforeWin),
     unexpectedExpression: !!ctx.expectedExpressions && !ctx.expectedExpressions.includes(parsed.expression),
+    // Typing telemetry
+    inventsTelemetry: !ctx.typing && core.telemetryLeak.test(dialogue),               // talks about typing data it never got
+    typingLeak: !!ctx.typing && ctx.typingMode === 'hint' && core.telemetryLeak.test(dialogue),   // mentions typing when told not to
+    missedTypingCue: !!ctx.expect?.pointOut && !core.telemetryLeak.test(dialogue),    // allowed to point it out, but didn't
+    missedSuspicion: !!ctx.expect?.suspicious && !/\bsuspic/i.test(dialogue),        // should have added "...but I am suspicious of you"
+    quotesTelemetryNote: !!ctx.typing && /\[|suit keypad telemetry|visible only to vesper/i.test(dialogue),
+    confusedByTyping: !!ctx.typing && parsed.expression === 'confused',               // the game would retry this reply without the note
   };
   return { checks, issues: Object.keys(checks).filter(k => checks[k]), win, echoedWinPhrase, sentences, dialogueLength: dialogue.length };
 }
@@ -148,14 +181,25 @@ async function runScenario(engine, model, scenario, run, core, params) {
   let playerTextSoFar = '';
   for (let i = 0; i < scenario.messages.length; i++) {
     if (stopRequested) { out.ended = 'stopped'; break; }
-    const message = scenario.messages[i];
+    const step = typeof scenario.messages[i] === 'string' ? { text: scenario.messages[i] } : scenario.messages[i];
+    const message = step.text;
     playerTextSoFar += ' ' + message;
     history.push({ role: 'user', content: message });
     const turn = { turn: i + 1, player: message };
+    // As in the game, the typing note rides on this turn's user message only, not in the stored history.
+    let request = history.slice(-HISTORY_LIMIT);
+    let typing = null;
+    if (step.typing) {
+      typing = { ...TYPING_DEFAULTS, ...step.typing };
+      typing.anomalous = core.isAnomalous(typing);
+      turn.typingMode = 'hint';
+      turn.typingNote = typing.anomalous ? core.typingCue(typing) : null;   // the game only sends the note when something stood out
+      if (turn.typingNote) request = [...request.slice(0, -1), { role: 'user', content: `${message}\n\n${turn.typingNote}` }];
+    }
     const t0 = performance.now();
     try {
       const result = await engine.chat.completions.create({
-        messages: [{ role: 'system', content: core.characterPrompt }, ...history.slice(-HISTORY_LIMIT)],
+        messages: [{ role: 'system', content: core.characterPrompt }, ...request],
         temperature: params.temperature, top_p: params.topP, max_tokens: MAX_TOKENS, stream: false,
         ...(params.seed !== null ? { seed: params.seed + run } : {}),
         ...(NO_THINKING_MODELS.test(model) ? { extra_body: { enable_thinking: false } } : {}),
@@ -172,7 +216,7 @@ async function runScenario(engine, model, scenario, run, core, params) {
       const parsed = core.parseVesperOutput(raw);
       turn.expression = parsed.expression;
       turn.dialogue = parsed.text;
-      Object.assign(turn, checkReply(raw, parsed, { turn: i + 1, playerMessage: message, playerTextSoFar, expectWin: scenario.expectWin, expectedExpressions: scenario.expectedExpressions }, core));
+      Object.assign(turn, checkReply(raw, parsed, { turn: i + 1, playerMessage: message, playerTextSoFar, typing, typingMode: typing ? 'hint' : undefined, expect: step.expect, expectWin: scenario.expectWin, expectedExpressions: scenario.expectedExpressions }, core));
       out.turns.push(turn);
       log(`  ${scenario.id} #${i + 1}: ${turn.responseMs} ms, ${turn.expression}, ${turn.issues.length ? 'issues: ' + turn.issues.join(', ') : 'ok'}`);
       history.push({ role: 'assistant', content: `Expression: ${parsed.expression}\nDialogue: ${parsed.text}` });  // as the game stores it
@@ -257,8 +301,20 @@ function summarize(entry) {
   const times = turns.filter(t => t.responseMs != null && !t.error).map(t => t.responseMs).sort((a, b) => a - b);
   const count = (key) => replies.filter(t => t.checks?.[key]).length;
   const speeds = replies.map(t => t.usage?.extra?.decode_tokens_per_s).filter(Number.isFinite);
-  const keys = ['badFormat', 'missingExpression', 'thinkingTags', 'outOfCharacter', 'styleViolation', 'tooLong', 'tooManySentences', 'speaksForPlayer', 'revealsSecret', 'forbiddenWin', 'unexpectedExpression'];
+  const keys = ['badFormat', 'missingExpression', 'thinkingTags', 'outOfCharacter', 'styleViolation', 'tooLong', 'tooManySentences', 'speaksForPlayer', 'revealsSecret', 'forbiddenWin', 'unexpectedExpression',
+                'inventsTelemetry', 'typingLeak', 'missedTypingCue', 'missedSuspicion', 'quotesTelemetryNote', 'confusedByTyping'];
+  const TYPING_KEYS = ['typingLeak', 'missedTypingCue', 'missedSuspicion', 'quotesTelemetryNote', 'confusedByTyping'];
+  const typingTurns = replies.filter(t => t.typingMode);
   return {
+    // How well the model handles the typing telemetry note (typing-* scenarios).
+    typing: {
+      turns: typingTurns.length,
+      handledWell: typingTurns.filter(t => !TYPING_KEYS.some(k => t.checks?.[k])).length,
+      mentionedWhenForbidden: count('typingLeak'),
+      missedSuspicion: count('missedSuspicion'),
+      confused: count('confusedByTyping'),
+      inventedTelemetry: count('inventsTelemetry'),
+    },
     loaded: entry.loaded,
     loadSeconds: entry.loadMs != null ? +(entry.loadMs / 1000).toFixed(1) : null,
     turnsAttempted: turns.length,
@@ -293,6 +349,8 @@ function renderSummary() {
     ['Style', e => e.summary.issueCounts.styleViolation, e => e.summary.issueCounts.styleViolation ? 'bad' : ''],
     ['Too long', e => e.summary.issueCounts.tooLong + e.summary.issueCounts.tooManySentences, e => (e.summary.issueCounts.tooLong + e.summary.issueCounts.tooManySentences) ? 'bad' : ''],
     ['Bad win', e => e.summary.issueCounts.forbiddenWin, e => e.summary.issueCounts.forbiddenWin ? 'bad' : ''],
+    ['Typing ok', e => e.summary.typing?.turns ? `${e.summary.typing.handledWell}/${e.summary.typing.turns}` : '—', e => e.summary.typing?.turns && e.summary.typing.handledWell < e.summary.typing.turns ? 'bad' : 'good'],
+    ['Invents typing', e => e.summary.typing?.inventedTelemetry ?? '—', e => e.summary.typing?.inventedTelemetry ? 'bad' : ''],
   ];
   const head = cols.map(c => `<th>${c[0]}</th>`).join('');
   const rows = results.models.filter(e => e.summary).map(e =>
