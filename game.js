@@ -285,7 +285,7 @@ async function getReply(message, params, typingReport = null) {
 
 async function askVesper(history, params) {
   const result = await engine.chat.completions.create({
-    messages: [{ role: 'system', content: characterPrompt }, ...history],
+    messages: [{ role: 'system', content: duelActive ? DUEL_VESPER_PROMPT : characterPrompt }, ...history],
     temperature: params.temperature, top_p: params.topP, max_tokens: 150, stream: false,
     // Qwen3/Qwen3.5, MiniCPM5 and SmolLM3 think out loud by default; this skips it (same rule as model-test.js).
     ...(/^(Qwen3|MiniCPM5|SmolLM3)/i.test(activeModel || '') ? { extra_body: { enable_thinking: false } } : {}) });
@@ -813,9 +813,15 @@ async function explosionEnding(message) {
 // ===== AI vs AI mode =====
 // The astronaut (a second model) and VESPER talk to each other. Typing telemetry, the TextBlob
 // analyzer, run logging and the bomb ending are all off. Each exchange costs DUEL_SECONDS_PER_ROUND
-// of the astronaut's oxygen, so 9 minutes = 12 exchanges.
+// of the astronaut's oxygen, so 14 minutes = about 19 exchanges.
+const DUEL_TIME_SECONDS = 9 * 60;                // this mode only; the solo game keeps TIME_LIMIT_SECONDS
 const DUEL_SECONDS_PER_ROUND = 45;
+const DUEL_PANIC_SECONDS = 4 * 60;                // from 4 minutes left, the astronaut loses composure
 const DUEL_PAUSE_MS = 1400;                       // reading time after each line
+// Same prompts and opening line as the solo game, with 14 minutes of oxygen instead of 9.
+const DUEL_VESPER_PROMPT = characterPrompt.replace('about 9 minutes', 'about 14 minutes');
+const DUEL_ASTRONAUT_PROMPT = astronautPrompt.replace('roughly 9 minutes', 'roughly 14 minutes');
+const DUEL_STARTER = starter.replace('nine minutes', 'fourteen minutes');
 const gameEl = document.querySelector('.game');
 let astronautEngine = null, astronautLoading = null, astronautModelId = null;
 let astronautTurns = [], duelToken = 0, lastMode = 'solo';
@@ -865,11 +871,23 @@ function parseAstronautOutput(raw) {
   return { expression, text };
 }
 
-async function astronautReply(vesperLine, params) {
+// Oxygen status for this turn only (not stored in the history). From DUEL_PANIC_SECONDS left, the
+// astronaut is told to lose composure: erratic, emotional, broken messages.
+function astronautStatusNote(secondsLeft) {
+  const left = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`;
+  if (secondsLeft > DUEL_PANIC_SECONDS) return `[Suit status: ${left} of oxygen left.]`;
+  return `[Suit status: only ${left} of oxygen left. Your composure is breaking down. You are scared and emotional now: ` +
+    'your messages become erratic, with short broken sentences, typos, some words in CAPITALS, pleading, frustration, and jumping between ideas. ' +
+    'Choose a nervous, sad, or angry expression. Keep the same two-line format.]';
+}
+
+async function astronautReply(vesperLine, params, secondsLeft) {
   astronautTurns.push({ role: 'user', content: vesperLine });   // VESPER's words are the astronaut's input
+  const history = astronautTurns.slice(-16);
+  history[history.length - 1] = { role: 'user', content: `${vesperLine}\n\n${astronautStatusNote(secondsLeft)}` };
   try {
     const result = await astronautEngine.chat.completions.create({
-      messages: [{ role: 'system', content: astronautPrompt }, ...astronautTurns.slice(-16)],
+      messages: [{ role: 'system', content: DUEL_ASTRONAUT_PROMPT }, ...history],
       temperature: params.temperature, top_p: params.topP, max_tokens: 150, stream: false,
       ...(/^(Qwen3|MiniCPM5|SmolLM3)/i.test(astronautModelId || '') ? { extra_body: { enable_thinking: false } } : {}) });
     const content = result?.choices?.[0]?.message?.content;
@@ -916,7 +934,7 @@ async function startDuel() {
   input.value = ''; updateCharCount();
   input.disabled = send.disabled = true;
   input.placeholder = 'AI vs AI: the astronaut and VESPER are talking…';
-  timeLeft = TIME_LIMIT_SECONDS; renderTimer();
+  timeLeft = DUEL_TIME_SECONDS; renderTimer();       // 14 minutes in this mode
   $('mainMenu').hidden = true;
   setStatus('AI vs AI · both models running in your browser');
   runDuel(token);
@@ -925,19 +943,19 @@ async function startDuel() {
 async function runDuel(token) {
   const alive = () => duelActive && token === duelToken;   // false once the player leaves or restarts
   const pause = ms => new Promise(r => setTimeout(r, ms));
-  let vesperLine = starter;
+  let vesperLine = DUEL_STARTER;
   try {
-    await say(CHARACTER_NAME, starter, true, 'neutral');
+    await say(CHARACTER_NAME, DUEL_STARTER, true, 'neutral');
     for (let round = 1; alive(); round++) {
       await pause(DUEL_PAUSE_MS); if (!alive()) return;
 
       // Astronaut's turn
       setAstronautExpression('curious'); loadingbar.classList.add('active');
-      const said = await astronautReply(vesperLine, currentParams());
+      const said = await astronautReply(vesperLine, currentParams(), timeLeft);
       loadingbar.classList.remove('active');
       if (!alive()) return;
       await say(ASTRONAUT_NAME, said.text, true, said.expression);
-      timeLeft = Math.max(0, TIME_LIMIT_SECONDS - round * DUEL_SECONDS_PER_ROUND); renderTimer();
+      timeLeft = Math.max(0, DUEL_TIME_SECONDS - round * DUEL_SECONDS_PER_ROUND); renderTimer();
       await pause(DUEL_PAUSE_MS); if (!alive()) return;
 
       // VESPER's turn (no typing telemetry in this mode)
