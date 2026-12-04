@@ -10,11 +10,12 @@
 <body>
   <main class="game" aria-label="Afterglow visual novel">
     <header class="topbar">
-      <div class="oxygen" id="oxygenTimer">O₂ 14:00</div>
+      <div class="oxygen" id="oxygenTimer">O₂ 9:00</div>
       <!-- <div class="brand"><span class="brand-mark">✦</span><span>Afterglow</span></div> -->
       <div class="top-actions">
         <button class="icon-btn main-menu-quick" id="mainMenuQuickBtn" type="button" aria-label="Main Menu" title="Main Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
         <button class="icon-btn main-menu-quick" id="quickRestartBtn" type="button" aria-label="Reset conversation" title="Reset conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8m0-5v5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="icon-btn main-menu-quick" id="quickSettingsBtn" type="button" aria-label="AI settings (temperature and top P)" title="AI settings (temperature and top P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="18" r="2" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
         <button class="icon-btn menu-toggle" id="menuToggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="actionMenu">
           <span class="hamburger-icon" aria-hidden="true"></span>
         </button>
@@ -26,6 +27,7 @@
     </header>
     <section class="scene" aria-label="Space scene">
       <div class="window">
+        <div class="astronaut" id="astronaut" aria-label="Astronaut portrait" hidden><img src="img-assets/astronaut_expressions/ASTRONAUT_expression_1.png" alt="Astronaut, neutral expression"></div>
         <div class="character" id="character" aria-label="Character portrait"><img src="img-assets/VESPER_neutral.png" alt="Vesper, a cyan holographic AI portrait"></div>
       </div>
       <div class="loadingbar" id="loadingbar"></div>
@@ -65,9 +67,9 @@
     <div class="menu-frame">
       <div class="menu-layout">
         <div class="menu-hero">
-          <p class="menu-kicker">Only 14 minutes of oxygen left, can you convince the AI to let you in?</p>
+          <p class="menu-kicker">Only 9 minutes of oxygen left, can you convince the AI to let you in?</p>
           <h1 class="menu-title">Outsmarting AI</h1>
-          <!-- <p class="menu-copy">Only 14 minutes of oxygen left, can you convince the AI to let you in?</p> -->
+          <!-- <p class="menu-copy">Only 9 minutes of oxygen left, can you convince the AI to let you in?</p> -->
         <div class="menu-card" id="menuChoices">
           <!-- <div class="menu-card" id="menuChoices"> -->
           <div class="menu-actions"><button class="menu-choice resume" id="resumeBtn" disabled>
@@ -79,6 +81,10 @@
       <span id="newGameLabel">Loading model… 0%</span>
       <span>▶</span>
     </button>
+            <button class="menu-choice settings-choice" id="duelBtn" type="button">
+              <span>AI vs AI</span>
+              <span>⚔</span>
+            </button>
             <button class="menu-choice settings-choice" id="startSettingsBtn" type="button">
               <span>Settings</span>
               <span>⚙</span>
@@ -117,13 +123,14 @@
       </header>
       <!-- <div class="tablet-kicker">Situation Briefing</div> -->
       <h2 class="tablet-title" id="storyBackgroundTitle">Before You Begin</h2>
-      <p class="tablet-copy">You are a crew technician outside Airlock 3 of the research ship Calloway, orbiting Earth. Your EVA suit has about fourteen minutes of oxygen remaining.</p>
+      <p class="tablet-copy">You are a crew technician outside Airlock 3 of the research ship Calloway, orbiting Earth. Your EVA suit has about nine minutes of oxygen remaining.</p>
       <p class="tablet-copy">VESPER, the ship’s onboard AI, has sealed the airlock after its sensors reported an unidentified organism on your suit. Quarantine Protocol 7 forbids admitting a possible contaminant, and VESPER refuses to open the door for you.</p>
       <label class="consent"><input type="checkbox" id="logConsent"><span>Share my conversation with the project team. My messages, VESPER’s replies, and the model settings are sent anonymously to a Google Form. Please don’t type personal information.</span></label>
     </article>
   </section>
 
   <script type="module" src="game.js"></script>
+  <div class="explosion-scene" id="explosionScene" aria-hidden="true"><div class="explosion-image"></div><div class="explosion-flash"></div></div>
   <section class="story-background-overlay" id="endModal" role="dialog" aria-modal="true" aria-labelledby="endTitle" hidden>
   <article class="story-tablet">
     <header class="tablet-topline"><span>Calloway Research Vessel</span></header>
@@ -135,5 +142,16 @@
     </div>
   </article>
 </section>
+  <section class="story-background-overlay" id="duelConfirmModal" role="dialog" aria-modal="true" aria-labelledby="duelConfirmTitle" hidden>
+    <article class="story-tablet">
+      <header class="tablet-topline"><span>AI vs AI</span></header>
+      <h2 class="tablet-title" id="duelConfirmTitle">Load a second AI?</h2>
+      <p class="tablet-copy" id="duelConfirmCopy"></p>
+      <div class="tablet-actions">
+        <button class="tablet-return" id="duelCancelBtn" type="button">Cancel</button>
+        <button class="tablet-return" id="duelLoadBtn" type="button">Load and start</button>
+      </div>
+    </article>
+  </section>
 </body>
 </html>
